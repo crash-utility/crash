@@ -280,6 +280,7 @@ static void PG_slab_flag_init(void);
 static ulong nr_blockdev_pages(void);
 static ulong nr_blockdev_pages_v2(void);
 void sparse_mem_init(void);
+static void section_flags_init(void);
 void dump_mem_sections(int);
 void dump_memory_blocks(int);
 void list_mem_sections(void);
@@ -17745,6 +17746,8 @@ sparse_mem_init(void)
 	if (!IS_SPARSEMEM())
 		return;
 
+	section_flags_init();
+
 	MEMBER_OFFSET_INIT(mem_section_section_mem_map, "mem_section",
 		"section_mem_map");
 
@@ -17860,43 +17863,135 @@ nr_to_section(ulong nr)
  *      worst combination is powerpc with 256k pages,
  *      which results in PFN_SECTION_SHIFT equal 6.
  * To sum it up, at least 6 bits are available.
+ *
+ * The legacy layout has SECTION_MARKED_PRESENT in bit 0; the other
+ * flags depend on the kernel config.  section_flags_init() determines
+ * the actual values.
  */
-#define SECTION_MARKED_PRESENT		(1UL<<0)
-#define SECTION_HAS_MEM_MAP		(1UL<<1)
-#define SECTION_IS_ONLINE		(1UL<<2)
-#define SECTION_IS_EARLY		(1UL<<3)
-#define SECTION_TAINT_ZONE_DEVICE	(1UL<<4)
-#define SECTION_MAP_LAST_BIT		(1UL<<5)
-#define SECTION_MAP_MASK		(~(SECTION_MAP_LAST_BIT-1))
+#define SECTION_MARKED_PRESENT_BIT	(1UL<<0)
+
+/*
+ * BUILD_BUG_ON() keeps SECTION_MAP_LAST_BIT at or below
+ * PFN_SECTION_SHIFT, so clearing the low 6 bits (the guaranteed minimum
+ * number of free bits on all architectures) is always safe when the
+ * actual flag boundary is unknown.
+ */
+#define SECTION_MAP_MASK_SAFE		(~((1UL<<6)-1))
+
+/*
+ *  Set by section_flags_init().
+ */
+static ulong section_marked_present_bit;
+static ulong section_has_mem_map_bit;
+static ulong section_is_online_bit;
+static ulong section_is_early_bit;
+static ulong section_taint_zone_device_bit;
+static ulong section_is_vmemmap_preinit_bit;
+static ulong section_map_mask;
+
+/*
+ *  Return the section_mem_map flag value named by the kernel's
+ *  SECTION_*_BIT enumerator, or 0 if the vmlinux has no such enumerator
+ *  (for example because the flag is disabled by the kernel config).
+ */
+static ulong
+section_flag_bit(char *name)
+{
+	long value;
+
+	if (!enumerator_value(name, &value) || (value < 0) ||
+	    (value >= (long)(sizeof(ulong) * 8)))
+		return 0;
+
+	return 1UL << value;
+}
+
+/*
+ *  Determine the section_mem_map flag bits.  Their position depends on
+ *  SECTION_MARKED_PRESENT and on the optional CONFIG_ZONE_DEVICE and
+ *  CONFIG_SPARSEMEM_VMEMMAP_PREINIT flags, so read each SECTION_*_BIT
+ *  enumerator from the vmlinux.  If SECTION_HAS_MEM_MAP is not
+ *  available there, fall back to the value exported in vmcoreinfo.
+ */
+static void
+section_flags_init(void)
+{
+	ulong bit;
+	char *string;
+
+	section_marked_present_bit =
+		section_flag_bit("SECTION_MARKED_PRESENT_BIT");
+	section_has_mem_map_bit =
+		section_flag_bit("SECTION_HAS_MEM_MAP_BIT");
+	section_is_online_bit =
+		section_flag_bit("SECTION_IS_ONLINE_BIT");
+	section_is_early_bit =
+		section_flag_bit("SECTION_IS_EARLY_BIT");
+	section_taint_zone_device_bit =
+		section_flag_bit("SECTION_TAINT_ZONE_DEVICE_BIT");
+	section_is_vmemmap_preinit_bit =
+		section_flag_bit("SECTION_IS_VMEMMAP_PREINIT_BIT");
+
+	section_map_mask = SECTION_MAP_MASK_SAFE;
+	bit = section_flag_bit("SECTION_MAP_LAST_BIT");
+	if (bit)
+		section_map_mask = ~(bit - 1);
+
+	if (!section_has_mem_map_bit && pc->read_vmcoreinfo &&
+	    (string = pc->read_vmcoreinfo("NUMBER(SECTION_HAS_MEM_MAP)"))) {
+		section_has_mem_map_bit = strtoul(string, NULL, 10);
+		free(string);
+	}
+
+	/*
+	 *  Bit 0 is SECTION_MARKED_PRESENT in the old layouts and
+	 *  SECTION_HAS_MEM_MAP after the removal.
+	 */
+	if (!section_has_mem_map_bit) {
+		section_has_mem_map_bit = SECTION_MARKED_PRESENT_BIT;
+		goto out;
+	}
+
+	/*
+	 *  SECTION_HAS_MEM_MAP came from vmcoreinfo; ONLINE and EARLY
+	 *  always follow it.
+	 */
+	if (!section_is_online_bit)
+		section_is_online_bit = section_has_mem_map_bit << 1;
+	if (!section_is_early_bit)
+		section_is_early_bit = section_has_mem_map_bit << 2;
+out:
+	if (CRASHDEBUG(1)) {
+		fprintf(fp, "section flags: marked_present=");
+		if (section_marked_present_bit)
+			fprintf(fp, "%lx", section_marked_present_bit);
+		else
+			fprintf(fp, "none");
+
+		fprintf(fp, " has_mem_map=%lx online=%lx early=%lx "
+		    "taint_zone_device=%lx vmemmap_preinit=%lx map_mask=%lx\n",
+			section_has_mem_map_bit, section_is_online_bit,
+			section_is_early_bit, section_taint_zone_device_bit,
+			section_is_vmemmap_preinit_bit, section_map_mask);
+	}
+}
 
 
 int 
 valid_section(ulong addr)
 {
-	char *mem_section;
-
-	if ((mem_section = read_mem_section(addr)))
-        	return (ULONG(mem_section + 
-			OFFSET(mem_section_section_mem_map))
-			& SECTION_MARKED_PRESENT);
-	return 0;
+	return section_has_mem_map(addr);
 }
 
 int 
 section_has_mem_map(ulong addr)
 {
 	char *mem_section;
-	ulong kernel_version_bit;
-
-	if (THIS_KERNEL_VERSION >= LINUX(2,6,24))
-		kernel_version_bit = SECTION_HAS_MEM_MAP;
-	else
-		kernel_version_bit = SECTION_MARKED_PRESENT;
 
 	if ((mem_section = read_mem_section(addr)))
 		return (ULONG(mem_section + 
 			OFFSET(mem_section_section_mem_map))
-			& kernel_version_bit);
+			& section_has_mem_map_bit);
 	return 0;
 }
 
@@ -17910,7 +18005,7 @@ section_mem_map_addr(ulong addr, int raw)
 		map = ULONG(mem_section + 
 			OFFSET(mem_section_section_mem_map));
 		if (!raw)
-			map &= SECTION_MAP_MASK;
+			map &= section_map_mask;
 		return map;
 	}
 	return 0;
@@ -17957,16 +18052,18 @@ fill_mem_section_state(ulong state, char *buf)
 
 	memset(buf, 0, sizeof(*buf) * BUFSIZE);
 
-	if (state & SECTION_MARKED_PRESENT)
+	if (state & section_marked_present_bit)
 		bufidx += sprintf(buf + bufidx, "%s", "P");
-	if (state & SECTION_HAS_MEM_MAP)
+	if (state & section_has_mem_map_bit)
 		bufidx += sprintf(buf + bufidx, "%s", "M");
-	if (state & SECTION_IS_ONLINE)
+	if (state & section_is_online_bit)
 		bufidx += sprintf(buf + bufidx, "%s", "O");
-	if (state & SECTION_IS_EARLY)
+	if (state & section_is_early_bit)
 		bufidx += sprintf(buf + bufidx, "%s", "E");
-	if (state & SECTION_TAINT_ZONE_DEVICE)
+	if (state & section_taint_zone_device_bit)
 		bufidx += sprintf(buf + bufidx, "%s", "D");
+	if (state & section_is_vmemmap_preinit_bit)
+		bufidx += sprintf(buf + bufidx, "%s", "V");
 }
 
 void 
