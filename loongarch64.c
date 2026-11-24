@@ -1564,7 +1564,7 @@ loongarch64_get_crash_notes(void)
 	 * crash_notes contains per cpu memory for storing cpu states
 	 * in case of system crash.
 	 */
-	if (!symbol_exists("crash_notes"))
+	if (!kernel_symbol_exists("crash_notes"))
 		return FALSE;
 
 	crash_notes = symbol_value("crash_notes");

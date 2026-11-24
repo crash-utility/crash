@@ -1233,7 +1233,7 @@ get_prstatus_from_crash_notes(int cpu, char *prstatus)
 		return FALSE;
 	}
 
-	if (!symbol_exists("crash_notes")) {
+	if (!kernel_symbol_exists("crash_notes")) {
 		error(INFO, "sadump: symbol crash_notes doesn't exist\n");
 		return FALSE;
 	}

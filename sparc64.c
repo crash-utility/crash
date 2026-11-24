@@ -984,7 +984,7 @@ sparc64_get_crash_notes(void)
 	unsigned long *notes_ptrs, size, crash_notes_address;
 	int ret;
 
-	if (!symbol_exists("crash_notes")) {
+	if (!kernel_symbol_exists("crash_notes")) {
 		error(WARNING, "Could not retrieve crash_notes.");
 		goto out;
 	}

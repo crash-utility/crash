@@ -552,7 +552,7 @@ arm_get_crash_notes(void)
 	ulong *notes_ptrs;
 	ulong i, found;
 
-	if (!symbol_exists("crash_notes"))
+	if (!kernel_symbol_exists("crash_notes"))
 		return;
 
 	crash_notes = symbol_value("crash_notes");

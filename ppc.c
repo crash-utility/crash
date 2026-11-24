@@ -2024,7 +2024,7 @@ ppc_relocate_nt_prstatus_percpu(void **nt_prstatus_percpu,
 	if (relocated == TRUE)
 		return;
 	relocated = TRUE;
-	if (!symbol_exists("crash_notes") ||
+	if (!kernel_symbol_exists("crash_notes") ||
 	    !VALID_STRUCT(note_buf) || !VALID_STRUCT(elf_prstatus))
 		return;
 
