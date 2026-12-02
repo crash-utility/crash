@@ -21,6 +21,8 @@
 #include <net/if_arp.h>
 #include <arpa/inet.h>
 
+static bool saved_offsets = false;
+static long net_neigh_tables = -1;
 /*
  *  Cache values we need that can change based on OS version, or any other
  *  variables static to this file.  These are setup in net_init().  Dump 
@@ -73,7 +75,7 @@ static void get_device_name(ulong, char *);
 static long get_device_address(ulong, char **, long);
 static void get_device_ip6_address(ulong, char **, long);
 static void get_sock_info(ulong, char *);
-static void dump_arp(void);
+static void dump_arp(ulong);
 static void arp_state_to_flags(unsigned char);
 static void dump_ether_hw(unsigned char *, int);
 static void dump_sockets(ulong, struct reference *);
@@ -359,6 +361,11 @@ cmd_net(void)
 	if (!(net->flags & NETDEV_INIT)) 
 		error(FATAL, "net subsystem not initialized!");
 
+	if (!saved_offsets) {
+		net_neigh_tables = datatype_info("net", "neigh_tables", NULL);
+		saved_offsets = true;
+	}
+
 	ref = NULL;
 	sflag = nflag = aflag = 0;
 	task = pid_to_task(0);
@@ -376,7 +383,6 @@ cmd_net(void)
 			break;
 
 		case 'a':
-			dump_arp();
 			aflag++;
 			break;
 
@@ -441,14 +447,15 @@ cmd_net(void)
 	if (argerrs) 
 		cmd_usage(pc->curcmd, SYNOPSIS);
 
+	if (aflag)
+		dump_arp(task);
+
 	if (sflag & (s_FLAG|S_FLAG))
 		dump_sockets(sflag, ref);
-	else {
-		if ((argcnt == 1) || nflag)
-			show_net_devices(task);
-		else if (!aflag)
-			cmd_usage(pc->curcmd, SYNOPSIS);
-	}
+	else if ((argcnt == 1) || nflag)
+		show_net_devices(task);
+	else if (!aflag)
+		cmd_usage(pc->curcmd, SYNOPSIS);
 }
 
 /*
@@ -628,7 +635,7 @@ show_net_devices_v3(ulong task)
 	"NEIGHBOUR        IP ADDRESS      HW TYPE    HW ADDRESS         DEVICE  STATE"
 
 static void
-dump_arp(void)
+dump_arp(ulong task)
 {
 	ulong	arp_tbl;		/* address of arp_tbl */
 	ulong	*hash_buckets;
@@ -640,11 +647,31 @@ dump_arp(void)
 	int	header_printed = 0;
 	int	hash_mask = 0;
 	ulong	nht;
+	ulong	nsproxy_p, net_ns_p;
 
-	if (!symbol_exists("arp_tbl")) 
-		error(FATAL, "arp_tbl does not exist in this kernel\n");
+	/* Linux 7.4 and later */
+	if (net_neigh_tables >= 0) {
+		if (VALID_MEMBER(nsproxy_net_ns) && task) {
+			readmem(task + OFFSET(task_struct_nsproxy), KVADDR,
+				&nsproxy_p, sizeof(ulong), "task_struct.nsproxy",
+				FAULT_ON_ERROR);
+			if (!readmem(nsproxy_p + OFFSET(nsproxy_net_ns), KVADDR,
+				&net_ns_p, sizeof(ulong), "nsproxy.net_ns",
+				RETURN_ON_ERROR|QUIET))
+				error(FATAL, "cannot determine net_namespace location!\n");
+		} else
+			net_ns_p = symbol_value("init_net");
 
-	arp_tbl = symbol_value("arp_tbl");
+		readmem(net_ns_p + net_neigh_tables, KVADDR, &arp_tbl,
+			sizeof(ulong), "net.neigh_tables[0]", FAULT_ON_ERROR);
+		if (!arp_tbl)
+			error(FATAL, "arp_tbl does not exist in this network namespace\n");
+	} else {
+		if (!symbol_exists("arp_tbl"))
+			error(FATAL, "arp_tbl does not exist in this kernel\n");
+
+		arp_tbl = symbol_value("arp_tbl");
+	}
 
 	/*
 	 *  NOTE: 2.6.8 -> 2.6.9 neigh_table struct changed from:
