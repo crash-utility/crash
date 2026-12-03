@@ -396,6 +396,9 @@ ppc_init(int when)
 		if (symbol_exists("irq_desc"))
 			ARRAY_LENGTH_INIT(machdep->nr_irqs, irq_desc,
 				"irq_desc", NULL, 0);
+		else if (kernel_symbol_exists("total_nr_irqs"))
+			get_symbol_data("total_nr_irqs", sizeof(unsigned int),
+					&machdep->nr_irqs);
 		else if (symbol_exists("nr_irqs"))
 			get_symbol_data("nr_irqs", sizeof(int),
 					&machdep->nr_irqs);

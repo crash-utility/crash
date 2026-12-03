@@ -1154,7 +1154,10 @@ sparc64_init(int when)
 		get_symbol_data("VMALLOC_END", sizeof(unsigned long),
 				&ms->vmalloc_end);
 		machdep->section_size_bits = _SECTION_SIZE_BITS;
-		if (kernel_symbol_exists("nr_irqs"))
+		if (kernel_symbol_exists("total_nr_irqs"))
+			get_symbol_data("total_nr_irqs", sizeof(unsigned int),
+				&machdep->nr_irqs);
+		else if (kernel_symbol_exists("nr_irqs"))
 			get_symbol_data("nr_irqs", sizeof(unsigned int),
 			&machdep->nr_irqs);
 		sparc64_init_vmemmap_info();
