@@ -428,7 +428,7 @@ char_device_struct:
 
 /*
  *  Search for a major/minor match by following the list headed
- *  by the kobj_map.probes[major] array entry.  The "data" member
+ *  by the kobj_map.probes[major % MAX_DEV] array entry.  The "data" member
  *  points to a cdev structure containing the file_operations
  *  pointer.
  */
@@ -439,6 +439,9 @@ search_cdev_map_probes(char *name, int major, int minor, ulong *cdev)
 	ulong probes[MAX_DEV];
 	ulong cdev_map, addr, next, ops, probe_data;
 	uint probe_dev;
+
+	if (major < 0)
+		return 0;
 
 	if (kernel_symbol_exists("cdev_map"))
 		get_symbol_data("cdev_map", sizeof(ulong), &cdev_map);
@@ -452,7 +455,7 @@ search_cdev_map_probes(char *name, int major, int minor, ulong *cdev)
 
 	ops = 0;
 	probe_buf = GETBUF(SIZE(probe));
-	next = probes[major];
+	next = probes[major % MAX_DEV];
 
 	while (next) {
 		if (!readmem(next, KVADDR, probe_buf, SIZE(probe),
@@ -790,6 +793,9 @@ search_bdev_map_probes(char *name, int major, int minor, ulong *gendisk)
 	ulong bdev_map, addr, next, probe_data, fops;
 	uint probe_dev;
 
+	if (major < 0)
+		return 0;
+
 	get_symbol_data("bdev_map", sizeof(ulong), &bdev_map);
 
 	addr = bdev_map + OFFSET(kobj_map_probes);
@@ -802,7 +808,7 @@ search_bdev_map_probes(char *name, int major, int minor, ulong *gendisk)
 
 	fops = 0;
 
-	for (next = probes[major]; next; 
+	for (next = probes[major % MAX_DEV]; next;
 	     next = ULONG(probe_buf + OFFSET(probe_next))) {
 
 		if (!readmem(next, KVADDR, probe_buf, SIZE(probe),
