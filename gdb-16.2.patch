@@ -11,6 +11,7 @@
 tar xvzmf gdb-16.2.tar.gz \
 	gdb-16.2/Makefile.in \
 	gdb-16.2/gdb/Makefile.in \
+	gdb-16.2/gdb/main.c \
 	gdb-16.2/gdb/symfile.c \
 	gdb-16.2/gdb/symtab.c
 
@@ -385,13 +386,14 @@ exit 0
  	    }
  	}
      }
-@@ -1332,6 +1364,16 @@ captured_main (void *data)
+@@ -1332,6 +1364,17 @@ captured_main (void *data)
  
    captured_main_1 (context);
  
 +#ifdef CRASH_MERGE
 +  /* Relocate the vmlinux. */
-+  objfile_rebase (current_program_space->symfile_object_file, crash_get_kaslr_offset());
++  if (current_program_space->symfile_object_file)
++    objfile_rebase (current_program_space->symfile_object_file, crash_get_kaslr_offset());
 +
 +  crash_target_init();
 +
@@ -402,7 +404,7 @@ exit 0
    /* NOTE: cagney/1999-11-07: There is probably no reason for not
       moving this loop and the code found in captured_command_loop()
       into the command_loop() proper.  The main thing holding back that
-@@ -1350,6 +1392,9 @@ captured_main (void *data)
+@@ -1350,6 +1393,9 @@ captured_main (void *data)
  	{
  	  exception_print (gdb_stderr, ex);
  	}
@@ -412,7 +414,7 @@ exit 0
      }
    /* No exit -- exit is through quit_command.  */
  }
-@@ -1371,6 +1416,24 @@ gdb_main (struct captured_main_args *args)
+@@ -1371,6 +1417,24 @@ gdb_main (struct captured_main_args *args)
    return 1;
  }
  
