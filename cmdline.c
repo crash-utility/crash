@@ -1099,6 +1099,7 @@ static void
 restore_sanity(void)
 {
 	int fd, waitstatus;
+	FILE *pipe;
         struct extension_table *ext;
 	struct command_table_entry *cp;
 
@@ -1111,46 +1112,19 @@ restore_sanity(void)
 		}
 		pc->stdpipe_pid = 0;
         }
-	if (pc->pipe) {
-		close(fileno(pc->pipe));
-	 	pc->pipe = NULL;
-		console("wait for redirect %d->%d to finish...\n",
-			pc->pipe_shell_pid, pc->pipe_pid);
-		if (pc->pipe_pid)
-			while (PID_ALIVE(pc->pipe_pid)) {
-				waitpid(pc->pipe_pid, &waitstatus, WNOHANG);
-				stall(1000);
-			}
-                if (pc->pipe_shell_pid)
-		        while (PID_ALIVE(pc->pipe_shell_pid)) {
-                        	waitpid(pc->pipe_shell_pid, 
-					&waitstatus, WNOHANG);
-				stall(1000);
-			}
-		pc->pipe_pid = 0;
-	}
+	/*
+	 *  Close pc->ifile_pipe first, so that all output of its command
+	 *  is printed before the command on pc->pipe exits.
+	 */
 	if (pc->ifile_pipe) {
-		fflush(pc->ifile_pipe);
-		close(fileno(pc->ifile_pipe));
+		pipe = pc->ifile_pipe;
 		pc->ifile_pipe = NULL;
-        	if (pc->pipe_pid &&
-            	    ((pc->redirect & (PIPE_OPTIONS|REDIRECT_PID_KNOWN)) ==
-                    (FROM_INPUT_FILE|REDIRECT_TO_PIPE|REDIRECT_PID_KNOWN))) {
-			console("wait for redirect %d->%d to finish...\n",
-				pc->pipe_shell_pid, pc->pipe_pid);
-                	while (PID_ALIVE(pc->pipe_pid)) {
-				waitpid(pc->pipe_pid, &waitstatus, WNOHANG);
-				stall(1000);
-			}
-                        if (pc->pipe_shell_pid) 
-                                while (PID_ALIVE(pc->pipe_shell_pid)) {
-                                        waitpid(pc->pipe_shell_pid,
-                                                &waitstatus, WNOHANG);
-					stall(1000);
-				}
-			if (pc->redirect & (REDIRECT_MULTI_PIPE))
-				wait_for_children(ALL_CHILDREN);
-		}
+		pclose(pipe);
+	}
+	if (pc->pipe) {
+		pipe = pc->pipe;
+		pc->pipe = NULL;
+		pclose(pipe);
 	}
 
 	if (pc->ofile) {
