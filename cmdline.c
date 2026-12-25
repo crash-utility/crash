@@ -1259,12 +1259,14 @@ static void
 restore_ifile_sanity(void)
 {
         int fd;
+	FILE *pipe;
 
 	pc->flags &= ~IFILE_ERROR;
 
         if (pc->ifile_pipe) {
-		close(fileno(pc->ifile_pipe));
-                pc->ifile_pipe = NULL;
+		pipe = pc->ifile_pipe;
+		pc->ifile_pipe = NULL;
+		pclose(pipe);
         }
 
         if (pc->ifile_ofile) {
@@ -1289,7 +1291,7 @@ restore_ifile_sanity(void)
 		close_tmpfile2();
 	}
 
-	wait_for_children(ALL_CHILDREN);
+	wait_for_children(ZOMBIES_ONLY);
 
 	restore_gdb_sanity();
 
