@@ -490,6 +490,7 @@ setup_redirect(int origin)
 	int ret ATTRIBUTE_UNUSED;
 	FILE *pipe;
 	FILE *ofile;
+	void (*old_sigpipe)(int);
 
 	pc->redirect = origin;
 	pc->eoc_index = 0;
@@ -540,7 +541,16 @@ setup_redirect(int origin)
 			if (pc->redirect & REDIRECT_SHELL_COMMAND)
 				return shell_command(p);
 
-                        if ((pipe = popen(p, "w")) == NULL) {
+			/*
+			 *  Start the command with the default SIGPIPE setting.
+			 *  Otherwise it inherits SIG_IGN from crash, and a
+			 *  command such as "sort" shows "Broken pipe" errors.
+			 */
+			old_sigpipe = signal(SIGPIPE, SIG_DFL);
+			pipe = popen(p, "w");
+			signal(SIGPIPE, old_sigpipe);
+
+			if (pipe == NULL) {
                                 error(INFO, "cannot open pipe\n");
 				pc->redirect |= REDIRECT_FAILURE;
 				return REDIRECT_FAILURE;
