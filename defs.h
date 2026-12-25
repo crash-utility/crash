@@ -3634,6 +3634,7 @@ struct machine_specific {
 	ulong physvirt_offset;
 	ulong struct_page_size;
 	ulong vmemmap;
+	ulong frame_meta_type_offset;
 };
 
 struct arm64_stackframe {

@@ -2797,11 +2797,14 @@ arm64_stackframe_init(void)
 
 	if (MEMBER_EXISTS("pt_regs", "stackframe")) {
 		machdep->machspec->user_eframe_offset = SIZE(pt_regs);
-		machdep->machspec->kern_eframe_offset = SIZE(pt_regs) - 16;
+		machdep->machspec->kern_eframe_offset = MEMBER_OFFSET("pt_regs", "stackframe");
 	} else {
 		machdep->machspec->user_eframe_offset = SIZE(pt_regs) + 16;
 		machdep->machspec->kern_eframe_offset = SIZE(pt_regs);
 	}
+
+	if (STRUCT_EXISTS("frame_record_meta"))
+		machdep->machspec->frame_meta_type_offset = MEMBER_OFFSET("frame_record_meta", "type");
 
 	if ((sp1 = kernel_symbol_search("__exception_text_start")) &&
 	    (sp2 = kernel_symbol_search("__exception_text_end"))) {
@@ -2927,6 +2930,8 @@ arm64_stackframe_init(void)
 
 #define USER_EFRAME_OFFSET (machdep->machspec->user_eframe_offset)
 #define KERN_EFRAME_OFFSET (machdep->machspec->kern_eframe_offset)
+
+#define FRAME_META_TYPE_PT_REGS	2
 
 /*
  * PSR bits
@@ -3337,6 +3342,54 @@ arm64_display_full_frame_v2(struct bt_info *bt, struct arm64_stackframe *cur,
 		FREEBUF(stackbuf);
 }
 
+/*
+ * Since Linux 6.13 (kernel commit c2c6b27, "arm64: stacktrace: unwind
+ * exception boundaries"), the pt_regs.stackframe record of a kernel exception
+ * is {0,0} with frame_record_meta.type == FRAME_META_TYPE_PT_REGS.
+ * Return TRUE if the frame record at fp is such a record.
+ */
+static int
+arm64_is_frame_meta_pt_regs(struct bt_info *bt, ulong fp)
+{
+	struct machine_specific *ms = machdep->machspec;
+	ulong regs_addr = fp - KERN_EFRAME_OFFSET;
+
+	if (!ms->frame_meta_type_offset)
+		return FALSE;
+
+	if (!INSTACK(regs_addr, bt) || (regs_addr + SIZE(pt_regs)) > bt->stacktop)
+		return FALSE;
+	if ((fp + ms->frame_meta_type_offset + sizeof(ulong)) > bt->stacktop)
+		return FALSE;
+
+	if (GET_STACK_ULONG(fp) || GET_STACK_ULONG(fp + 8))
+		return FALSE;
+	if (GET_STACK_ULONG(fp + ms->frame_meta_type_offset) != FRAME_META_TYPE_PT_REGS)
+		return FALSE;
+
+	return TRUE;
+}
+
+/*
+ * Continue the unwind from the interrupted registers of a PT_REGS record,
+ * as the {x29,elr} record of older kernels did.
+ */
+static int
+arm64_unwind_frame_meta(struct bt_info *bt, ulong fp, struct arm64_stackframe *frame)
+{
+	ulong regs_addr = fp - KERN_EFRAME_OFFSET;
+	struct arm64_pt_regs *ptregs;
+
+	if (!arm64_is_frame_meta_pt_regs(bt, fp))
+		return FALSE;
+
+	ptregs = (struct arm64_pt_regs *)&bt->stackbuf[(ulong)(STACK_OFFSET_TYPE(regs_addr))];
+	frame->fp = ptregs->regs[29];
+	frame->pc = ptregs->pc;
+	frame->sp = regs_addr + SIZE(pt_regs);
+	return TRUE;
+}
+
 static int 
 arm64_unwind_frame(struct bt_info *bt, struct arm64_stackframe *frame)
 {
@@ -3352,17 +3405,26 @@ arm64_unwind_frame(struct bt_info *bt, struct arm64_stackframe *frame)
 	low  = frame->sp;
 	high = (low + stack_mask) & ~(stack_mask);
 
-	if (fp < low || fp > high || fp & 0xf || !INSTACK(fp, bt))
+	/* Frame records are at least 8-byte aligned. */
+	if (fp < low || fp > high || (fp & 0x7) || !INSTACK(fp, bt))
+		return FALSE;
+	/*
+	 * Ordinary frame records are 16-byte aligned, but a metadata
+	 * record in pt_regs.stackframe is only 8-byte aligned.
+	 */
+	if ((fp & 0xf) && !arm64_is_frame_meta_pt_regs(bt, fp))
 		return FALSE;
 
 	frame->sp = fp + 0x10;
 	frame->fp = GET_STACK_ULONG(fp);
 	frame->pc = GET_STACK_ULONG(fp + 8);
+	if ((frame->fp == 0) && (frame->pc == 0)) {
+		if (!arm64_unwind_frame_meta(bt, fp, frame))
+			return FALSE;
+	}
+
 	if (is_kernel_text(frame->pc | ms->CONFIG_ARM64_KERNELPACMASK))
 		frame->pc |= ms->CONFIG_ARM64_KERNELPACMASK;
-
-	if ((frame->fp == 0) && (frame->pc == 0))
-		return FALSE;
 
 	if (!(machdep->flags & (IRQ_STACKS | OVERFLOW_STACKS)))
 		return TRUE;
